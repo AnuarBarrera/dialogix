@@ -1,0 +1,238 @@
+services:
+  # PostgreSQL Database - Producción
+  db:
+    image: postgres:16
+    container_name: dialogix-db-prod
+    restart: always
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB:-saas_chatbot_db}
+      POSTGRES_USER: ${POSTGRES_USER:-testuser}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data_prod:/var/lib/postgresql/data
+      - ./ssl/postgresql:/var/lib/postgresql/ssl:ro
+    ports:
+      - "5433:5432"
+    networks:
+      - dialogix-network
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-testuser} -d ${POSTGRES_DB:-saas_chatbot_db}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # Redis Cache
+  redis:
+    image: redis:alpine
+    container_name: dialogix-redis-prod
+    restart: always
+    command: redis-server
+    volumes:
+      - redis_data_prod:/data
+    ports:
+      - "6379:6379"
+    networks:
+      - dialogix-network
+    healthcheck:
+      test: ["CMD", "redis-cli", "--raw", "incr", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "3"
+
+  # Backend Django Application
+  backend:
+    build: 
+      context: .
+      dockerfile: Dockerfile
+    container_name: dialogix-backend-prod
+    restart: always
+    env_file:
+      - .env.prod
+    environment:
+      - DEBUG=False
+      - DJANGO_SETTINGS_MODULE=saas_chatbot.settings
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - SECRET_KEY=${SECRET_KEY}
+      - SENTRY_DSN=${SENTRY_DSN}
+      - MAILGUN_API_KEY=${MAILGUN_API_KEY}
+      - MAILGUN_DOMAIN=${MAILGUN_DOMAIN}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
+      - GMAIL_CLIENT_SECRET_JSON=${GMAIL_CLIENT_SECRET_JSON}
+      - DB_NAME=${POSTGRES_DB:-saas_chatbot_db}
+      - DB_USER=${POSTGRES_USER:-dialogix_user}
+      - DB_PASSWORD=${POSTGRES_PASSWORD}
+      - DB_HOST=db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+      - FRONTEND_URL=https://dialogix.example.com
+    volumes:
+      - media_data_prod:/app/media
+      - static_data_prod:/app/static
+      # - ./google_credentials.json:/app/google_credentials.json:ro  # Comentado - usar variable de entorno GMAIL_CLIENT_SECRET_JSON
+    depends_on:
+      db:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    networks:
+      - dialogix-network
+    # Temporarily disabled health check
+    # healthcheck:
+    #   test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health/')"]
+    #   interval: 30s
+    #   timeout: 10s
+    #   retries: 3
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  # Frontend React Application
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile.prod
+    container_name: dialogix-frontend-prod
+    restart: always
+    environment:
+      - NODE_ENV=production
+      - REACT_APP_API_URL=${REACT_APP_API_URL:-http://localhost:8000}
+    volumes:
+      - frontend_build_prod:/app/build
+    networks:
+      - dialogix-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+  # RQ Worker para tareas asíncronas
+  rqworker:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    container_name: dialogix-rqworker-prod
+    restart: always
+    command: python manage.py rqworker default
+    env_file:
+      - .env.prod
+    environment:
+      - DEBUG=False
+      - DJANGO_SETTINGS_MODULE=saas_chatbot.settings
+      - REDIS_URL=redis://:${REDIS_PASSWORD}@redis:6379/0
+      - SECRET_KEY=${SECRET_KEY}
+      - DB_NAME=${POSTGRES_DB:-saas_chatbot_db}
+      - DB_USER=${POSTGRES_USER:-dialogix_user}
+      - DB_PASSWORD=${POSTGRES_PASSWORD}
+      - DB_HOST=db
+      - DB_PORT=5432
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+    depends_on:
+      - db
+      - redis
+      - backend
+    networks:
+      - dialogix-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "15m"
+        max-file: "3"
+
+  # Nginx Reverse Proxy con SSL
+  nginx:
+    image: nginx:alpine
+    container_name: dialogix-nginx-prod
+    restart: always
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./nginx/prod/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/prod/conf.d:/etc/nginx/conf.d:ro
+      - ./ssl/nginx:/etc/nginx/ssl:ro
+      - static_data_prod:/var/www/static:ro
+      - media_data_prod:/var/www/media:ro
+      - frontend_build_prod:/var/www/frontend:ro
+    depends_on:
+      - backend
+      - frontend
+    networks:
+      - dialogix-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "20m"
+        max-file: "5"
+
+  # Documentation with MkDocs
+  docs:
+    image: squidfunk/mkdocs-material:latest
+    container_name: dialogix-docs-prod
+    restart: always
+    command: serve --dev-addr=0.0.0.0:8001 --use-directory-urls --strict
+    volumes:
+      - ./:/docs
+    working_dir: /docs
+    ports:
+      - "8001:8001"
+    networks:
+      - dialogix-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "5m"
+        max-file: "2"
+
+  # Autoscaler para monitoreo
+  autoscaler:
+    build:
+      context: ./autoscaler
+      dockerfile: Dockerfile
+    container_name: dialogix-autoscaler-prod
+    restart: always
+    env_file:
+      - .env.prod
+    environment:
+      - ENVIRONMENT=production
+      - REDIS_HOST=redis
+      - REDIS_PASSWORD=${REDIS_PASSWORD}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - ./:/workspace:ro
+    depends_on:
+      - db
+      - redis
+    networks:
+      - dialogix-network
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+
+volumes:
+  postgres_data_prod:
+  redis_data_prod:
+  media_data_prod:
+  static_data_prod:
+  frontend_build_prod:
+
+networks:
+  dialogix-network:
+    driver: bridge

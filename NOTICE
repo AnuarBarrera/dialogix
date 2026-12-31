@@ -1,0 +1,23 @@
+DIALOGIX - SaaS Chatbot Platform
+Copyright 2025 Anuar Barrera
+
+This software contains the following third-party components:
+
+Backend Dependencies:
+- Django (https://www.djangoproject.com/) - BSD License
+- Django REST Framework (https://www.django-rest-framework.org/) - BSD License
+- djangorestframework-simplejwt (https://github.com/jazzband/djangorestframework-simplejwt) - MIT License
+- Google Generative AI SDK (https://ai.google.dev/) - Apache License 2.0
+
+Frontend Dependencies:
+- React (https://reactjs.org/) - MIT License
+- Material-UI (https://mui.com/) - MIT License
+- React Router (https://reactrouter.com/) - MIT License
+- Recharts (https://recharts.org/) - MIT License
+
+This software integrates with:
+- Google Gemini AI API - Subject to Google's Terms of Service
+- PostgreSQL Database - PostgreSQL License
+
+For complete license information of all dependencies, please refer to their respective 
+package.json, requirements.txt, and license files.

@@ -1,0 +1,40 @@
+# --- Etapa 1: Build ---
+# Usamos una imagen de Node con una versión LTS (Long-Term Support)
+FROM node:20-alpine AS build
+
+# Establecemos el directorio de trabajo dentro del contenedor
+WORKDIR /app
+
+# Copiamos PRIMERO los archivos de definición de dependencias
+# Esto es clave para la caché de Docker. Si estos archivos no cambian,
+# Docker reutilizará la capa de node_modules en builds posteriores.
+COPY package.json package-lock.json ./
+
+# Instalamos las dependencias
+RUN npm install
+
+# Ahora, copiamos el resto del código fuente del frontend
+COPY . .
+
+# Construimos la aplicación para producción
+# Esto generará los archivos estáticos en el directorio /app/build
+RUN npm run build
+
+
+# --- Etapa 2: Producción ---
+# Usamos una imagen de Nginx súper ligera para servir el contenido estático
+FROM nginx:1.27-alpine
+
+# Copiamos la configuración personalizada de Nginx que crearemos más adelante
+# Esta configuración es crucial para que el enrutamiento de React funcione bien
+COPY nginx.conf /etc/nginx/conf.d/default.conf
+
+# Copiamos los archivos estáticos construidos en la etapa anterior
+# desde la etapa 'build' al directorio raíz de Nginx
+COPY --from=build /app/build /usr/share/nginx/html
+
+# Exponemos el puerto 80
+EXPOSE 80
+
+# El comando por defecto de Nginx ya se encarga de iniciar el servidor
+CMD ["nginx", "-g", "daemon off;"]

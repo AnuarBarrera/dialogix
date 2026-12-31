@@ -1,0 +1,29 @@
+# Frontend Production Dockerfile
+FROM node:20-alpine AS build
+
+WORKDIR /app
+
+# Copy package files
+COPY package*.json ./
+
+# Install dependencies (production only, no devDependencies)
+RUN npm ci --only=production --no-audit --no-fund
+
+# Copy source code
+COPY . .
+
+# Set production environment and build
+ENV NODE_ENV=production
+ENV GENERATE_SOURCEMAP=false
+RUN npm run build
+
+# Production stage - minimal alpine
+FROM alpine:latest
+
+WORKDIR /app
+
+# Copy only built assets
+COPY --from=build /app/build ./build
+
+# Keep container running (files served by nginx)
+CMD ["tail", "-f", "/dev/null"]
